@@ -1,0 +1,41 @@
+customer_segment,product_id,product_name,segment_customers,holders,penetration_pct
+Affluent,P006,Home Financing,300,102,34.0
+Affluent,P002,Premier Savings Account,300,98,32.67
+Affluent,P003,Fixed Deposit 3M,300,97,32.33
+Affluent,P004,Fixed Deposit 12M,300,94,31.33
+Affluent,P010,Digital Wallet,300,85,28.33
+Affluent,P005,Personal Loan,300,84,28.0
+Affluent,P007,Classic Credit Card,300,84,28.0
+Affluent,P008,Platinum Credit Card,300,84,28.0
+Affluent,P001,Basic Savings Account,300,83,27.67
+Affluent,P009,Business Current Account,300,78,26.0
+Mass,P009,Business Current Account,1110,230,20.72
+Mass,P007,Classic Credit Card,1110,226,20.36
+Mass,P008,Platinum Credit Card,1110,222,20.0
+Mass,P003,Fixed Deposit 3M,1110,220,19.82
+Mass,P005,Personal Loan,1110,219,19.73
+Mass,P004,Fixed Deposit 12M,1110,216,19.46
+Mass,P010,Digital Wallet,1110,202,18.2
+Mass,P006,Home Financing,1110,200,18.02
+Mass,P002,Premier Savings Account,1110,198,17.84
+Mass,P001,Basic Savings Account,1110,192,17.3
+Mass Affluent,P002,Premier Savings Account,485,116,23.92
+Mass Affluent,P007,Classic Credit Card,485,106,21.86
+Mass Affluent,P009,Business Current Account,485,104,21.44
+Mass Affluent,P010,Digital Wallet,485,101,20.82
+Mass Affluent,P001,Basic Savings Account,485,99,20.41
+Mass Affluent,P004,Fixed Deposit 12M,485,87,17.94
+Mass Affluent,P006,Home Financing,485,85,17.53
+Mass Affluent,P003,Fixed Deposit 3M,485,81,16.7
+Mass Affluent,P008,Platinum Credit Card,485,80,16.49
+Mass Affluent,P005,Personal Loan,485,75,15.46
+Private Banking,P007,Classic Credit Card,105,39,37.14
+Private Banking,P003,Fixed Deposit 3M,105,34,32.38
+Private Banking,P002,Premier Savings Account,105,31,29.52
+Private Banking,P006,Home Financing,105,31,29.52
+Private Banking,P009,Business Current Account,105,31,29.52
+Private Banking,P005,Personal Loan,105,29,27.62
+Private Banking,P001,Basic Savings Account,105,28,26.67
+Private Banking,P008,Platinum Credit Card,105,28,26.67
+Private Banking,P004,Fixed Deposit 12M,105,24,22.86
+Private Banking,P010,Digital Wallet,105,20,19.05
