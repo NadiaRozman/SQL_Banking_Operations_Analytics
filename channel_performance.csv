@@ -1,6 +1,0 @@
-channel,attempts,successful,failed,reversed,attempt_share_pct,failure_pct,successful_value_myr
-Mobile App,4432,4127,214,91,34.5,4.83,1995273.65
-Online Banking,3865,3572,209,84,30.09,5.41,1673920.22
-Branch,1934,1801,96,37,15.06,4.96,891533.39
-Call Centre,1579,1473,78,28,12.29,4.94,692612.09
-ATM,1036,962,53,21,8.06,5.12,479655.16

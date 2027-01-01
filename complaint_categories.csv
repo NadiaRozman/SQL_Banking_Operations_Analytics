@@ -1,9 +1,0 @@
-complaint_category,target_days,complaints,measurable_cases,recorded_nonresolved,breaches,breach_pct,mean_resolution_days,mean_csat
-Transaction Dispute,5,101,65,36,26,40.0,6.37,3.75
-Fraud Report,1,94,59,32,15,25.42,2.54,3.59
-Loan Statement Error,7,113,67,45,16,23.88,6.45,3.7
-Account Access,3,90,48,42,11,22.92,3.23,3.85
-Incorrect Charges,5,113,70,43,16,22.86,4.54,3.73
-Card Blocked / Lost,2,111,66,45,15,22.73,2.94,3.89
-Online Banking Issue,3,115,66,49,11,16.67,3.06,3.58
-Poor Service,10,108,61,46,10,16.39,7.28,3.66

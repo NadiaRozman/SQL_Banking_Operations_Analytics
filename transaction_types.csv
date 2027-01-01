@@ -1,7 +1,0 @@
-transaction_type,attempts,successful,success_pct,successful_value_myr
-Purchase,3922,3661,93.35,1714557.47
-Transfer,3152,2924,92.77,1353064.1
-Bill Payment,2604,2414,92.7,1117271.25
-Withdrawal,1261,1159,91.91,761400.0
-Refund,1037,973,93.83,429986.49
-Top-Up,870,804,92.41,356715.2
