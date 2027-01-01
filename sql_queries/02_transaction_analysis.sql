@@ -1,204 +1,66 @@
--- =============================================================================
--- QUERY FILE 02 — Transaction Behaviour & Revenue Activity Analysis
--- =============================================================================
--- Business Question:
---   What are our transaction patterns? Which channels, products, and customer
---   segments are driving the most volume? Where are failure rates highest?
---
--- Analytical Techniques Used:
---   GROUP BY, HAVING, window functions (SUM OVER, RANK OVER, LAG),
---   CTEs, CASE WHEN, date functions, subqueries
--- =============================================================================
-
-
--- -----------------------------------------------------------------------------
--- Q2.1  Monthly transaction volume and value trend (2023–2024)
--- -----------------------------------------------------------------------------
--- Business use: Identify seasonality, growth trends, and anomalous months
--- that may require operational investigation.
--- -----------------------------------------------------------------------------
-SELECT
-    transaction_month,
-    COUNT(*)                                      AS total_transactions,
-    ROUND(SUM(amount_myr), 2)                     AS total_value_myr,
-    ROUND(AVG(amount_myr), 2)                     AS avg_txn_value_myr,
-    SUM(CASE WHEN status = 'Successful'
-             THEN 1 ELSE 0 END)                   AS successful_txns,
-    SUM(CASE WHEN status = 'Failed'
-             THEN 1 ELSE 0 END)                   AS failed_txns,
-    ROUND(
-        SUM(CASE WHEN status = 'Failed' THEN 1.0 ELSE 0 END)
-        / COUNT(*) * 100, 2
-    )                                             AS failure_rate_pct
-FROM transactions
-GROUP BY transaction_month
-ORDER BY transaction_month;
-
-
--- -----------------------------------------------------------------------------
--- Q2.2  Month-over-month transaction volume change (using LAG window function)
--- -----------------------------------------------------------------------------
--- Business use: Detect growth acceleration or deceleration in transaction
--- volumes for forecasting and capacity planning.
--- -----------------------------------------------------------------------------
-WITH monthly_summary AS (
-    SELECT
-        transaction_month,
-        COUNT(*)               AS total_transactions,
-        ROUND(SUM(amount_myr), 2) AS total_value_myr
-    FROM transactions
-    GROUP BY transaction_month
+-- Event period: 2023–2024, excluding events predating account opening.
+-- Volume = all attempts, failure = Failed only, successful value = gross
+-- unsigned amount of Successful records (not revenue, balances or net cash flow).
+-- @query monthly_transactions
+WITH monthly AS (
+    SELECT transaction_month AS month, COUNT(*) AS attempts,
+           SUM(status = 'Successful') AS successful,
+           SUM(status = 'Failed') AS failed,
+           SUM(status = 'Reversed') AS reversed,
+           SUM(CASE WHEN status = 'Successful' THEN amount_myr ELSE 0 END) AS successful_value
+    FROM eligible_transactions GROUP BY transaction_month
+), prior AS (
+    SELECT *, LAG(attempts) OVER (ORDER BY month) AS previous_attempts FROM monthly
 )
-SELECT
-    transaction_month,
-    total_transactions,
-    total_value_myr,
-    LAG(total_transactions)  OVER (ORDER BY transaction_month) AS prev_month_txns,
-    total_transactions
-    - LAG(total_transactions) OVER (ORDER BY transaction_month) AS txn_mom_change,
-    ROUND(
-        (total_transactions
-         - LAG(total_transactions) OVER (ORDER BY transaction_month))
-        * 100.0
-        / NULLIF(LAG(total_transactions) OVER (ORDER BY transaction_month), 0),
-    1)                                                           AS txn_mom_pct_change
-FROM monthly_summary
-ORDER BY transaction_month;
+SELECT month, attempts, successful, failed, reversed,
+       ROUND(successful_value, 2) AS successful_value_myr,
+       ROUND(100.0 * failed / NULLIF(attempts, 0), 2) AS failure_pct,
+       ROUND(100.0 * (attempts - previous_attempts) / NULLIF(previous_attempts, 0), 2) AS mom_change_pct
+FROM prior ORDER BY month;
 
+-- @query channel_performance
+SELECT channel, COUNT(*) AS attempts, SUM(status = 'Successful') AS successful,
+       SUM(status = 'Failed') AS failed, SUM(status = 'Reversed') AS reversed,
+       ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 2) AS attempt_share_pct,
+       ROUND(100.0 * SUM(status = 'Failed') / COUNT(*), 2) AS failure_pct,
+       ROUND(SUM(CASE WHEN status = 'Successful' THEN amount_myr ELSE 0 END), 2) AS successful_value_myr
+FROM eligible_transactions GROUP BY channel ORDER BY attempts DESC;
 
--- -----------------------------------------------------------------------------
--- Q2.3  Transaction breakdown by channel
--- -----------------------------------------------------------------------------
--- Business use: Track digital adoption (Mobile App, Online Banking) vs
--- physical (Branch, ATM) to justify digital transformation investment.
--- -----------------------------------------------------------------------------
-SELECT
-    channel,
-    COUNT(*)                                          AS total_transactions,
-    ROUND(COUNT(*) * 100.0 / SUM(COUNT(*)) OVER (), 1) AS pct_share,
-    ROUND(SUM(amount_myr), 2)                         AS total_value_myr,
-    ROUND(AVG(amount_myr), 2)                         AS avg_txn_value_myr,
-    ROUND(
-        SUM(CASE WHEN status = 'Failed' THEN 1.0 ELSE 0 END)
-        / COUNT(*) * 100, 2
-    )                                                 AS failure_rate_pct
-FROM transactions
-GROUP BY channel
-ORDER BY total_transactions DESC;
+-- @query transaction_types
+SELECT transaction_type, COUNT(*) AS attempts,
+       SUM(status = 'Successful') AS successful,
+       ROUND(100.0 * SUM(status = 'Successful') / COUNT(*), 2) AS success_pct,
+       ROUND(SUM(CASE WHEN status = 'Successful' THEN amount_myr ELSE 0 END), 2) AS successful_value_myr
+FROM eligible_transactions GROUP BY transaction_type ORDER BY attempts DESC;
 
-
--- -----------------------------------------------------------------------------
--- Q2.4  Transaction type analysis
--- -----------------------------------------------------------------------------
--- Business use: Understand what customers are actually doing — purchasing,
--- transferring, paying bills — to shape product and UX design decisions.
--- -----------------------------------------------------------------------------
-SELECT
-    transaction_type,
-    COUNT(*)                                          AS total_transactions,
-    ROUND(SUM(amount_myr), 2)                         AS total_value_myr,
-    ROUND(AVG(amount_myr), 2)                         AS avg_txn_value_myr,
-    ROUND(
-        SUM(CASE WHEN status = 'Successful' THEN 1.0 ELSE 0 END)
-        / COUNT(*) * 100, 1
-    )                                                 AS success_rate_pct
-FROM transactions
-GROUP BY transaction_type
-ORDER BY total_value_myr DESC;
-
-
--- -----------------------------------------------------------------------------
--- Q2.5  Top 10 most active customers by transaction volume
--- -----------------------------------------------------------------------------
--- Business use: Identify power users for VIP programmes or relationship
--- manager assignment. Also flags potential anomalous activity for fraud review.
--- -----------------------------------------------------------------------------
-WITH customer_activity AS (
-    SELECT
-        t.customer_id,
-        c.customer_segment,
-        c.state,
-        COUNT(t.transaction_id)        AS total_transactions,
-        ROUND(SUM(t.amount_myr), 2)    AS total_spend_myr,
-        ROUND(AVG(t.amount_myr), 2)    AS avg_txn_value_myr,
-        COUNT(DISTINCT t.transaction_type) AS distinct_txn_types,
-        COUNT(DISTINCT t.channel)      AS channels_used
-    FROM transactions t
-    JOIN customers c ON t.customer_id = c.customer_id
-    GROUP BY t.customer_id, c.customer_segment, c.state
+-- @query customer_activity
+WITH activity AS (
+    SELECT t.customer_id, c.customer_segment, COUNT(*) AS attempts,
+           SUM(t.status = 'Successful') AS successful,
+           COUNT(DISTINCT t.channel) AS channels_used,
+           SUM(CASE WHEN t.status = 'Successful' THEN t.amount_myr ELSE 0 END) AS successful_value
+    FROM eligible_transactions t JOIN customers c USING (customer_id)
+    GROUP BY t.customer_id, c.customer_segment
 )
-SELECT
-    customer_id,
-    customer_segment,
-    state,
-    total_transactions,
-    total_spend_myr,
-    avg_txn_value_myr,
-    distinct_txn_types,
-    channels_used,
-    RANK() OVER (ORDER BY total_transactions DESC) AS activity_rank
-FROM customer_activity
-ORDER BY total_transactions DESC
-LIMIT 10;
+SELECT customer_id, customer_segment, attempts, successful, channels_used,
+       ROUND(successful_value, 2) AS successful_value_myr,
+       RANK() OVER (ORDER BY successful DESC) AS activity_rank
+FROM activity ORDER BY successful DESC, customer_id LIMIT 20;
 
-
--- -----------------------------------------------------------------------------
--- Q2.6  Product-level transaction performance
--- -----------------------------------------------------------------------------
--- Business use: Determine which products are generating the most transaction
--- activity and flag underperforming products for review or redesign.
--- -----------------------------------------------------------------------------
-SELECT
-    p.product_name,
-    p.product_category,
-    COUNT(t.transaction_id)                           AS total_transactions,
-    ROUND(SUM(t.amount_myr), 2)                       AS total_value_myr,
-    ROUND(AVG(t.amount_myr), 2)                       AS avg_txn_value_myr,
-    ROUND(
-        SUM(CASE WHEN t.status = 'Failed' THEN 1.0 ELSE 0 END)
-        / COUNT(*) * 100, 2
-    )                                                 AS failure_rate_pct
-FROM transactions t
-JOIN products p ON t.product_id = p.product_id
-GROUP BY p.product_name, p.product_category
-ORDER BY total_transactions DESC;
-
-
--- -----------------------------------------------------------------------------
--- Q2.7  High-value transaction flag — customers with unusually large transactions
--- -----------------------------------------------------------------------------
--- Business use: Operational risk and anti-money-laundering screening.
--- Customers whose average transaction is more than 2x the overall average
--- warrant closer review under compliance frameworks.
--- -----------------------------------------------------------------------------
-WITH overall_avg AS (
-    SELECT AVG(amount_myr) AS global_avg FROM transactions
-),
-customer_avg AS (
-    SELECT
-        customer_id,
-        ROUND(AVG(amount_myr), 2)   AS cust_avg_txn,
-        COUNT(*)                     AS txn_count,
-        ROUND(MAX(amount_myr), 2)    AS max_single_txn
-    FROM transactions
-    GROUP BY customer_id
+-- @query amount_review
+-- Illustrative amount outlier screen, not fraud/AML or credit-risk classification.
+-- A minimum of five successful transactions reduces very small sample flags.
+WITH benchmark AS (
+    SELECT AVG(amount_myr) AS mean_value FROM eligible_transactions WHERE status = 'Successful'
+), customer_average AS (
+    SELECT customer_id, COUNT(*) AS observations, AVG(amount_myr) AS mean_value,
+           MAX(amount_myr) AS max_value
+    FROM eligible_transactions WHERE status = 'Successful'
+    GROUP BY customer_id HAVING COUNT(*) >= 5
 )
-SELECT
-    ca.customer_id,
-    c.customer_segment,
-    ca.txn_count,
-    ca.cust_avg_txn,
-    ca.max_single_txn,
-    ROUND(oa.global_avg, 2)                            AS global_avg_txn,
-    ROUND(ca.cust_avg_txn / oa.global_avg, 2)          AS ratio_to_global_avg,
-    CASE
-        WHEN ca.cust_avg_txn > oa.global_avg * 3 THEN 'HIGH RISK'
-        WHEN ca.cust_avg_txn > oa.global_avg * 2 THEN 'ELEVATED'
-        ELSE 'NORMAL'
-    END                                                AS risk_flag
-FROM customer_avg ca
-CROSS JOIN overall_avg oa
-JOIN customers c ON ca.customer_id = c.customer_id
-WHERE ca.cust_avg_txn > oa.global_avg * 2
-ORDER BY ratio_to_global_avg DESC
-LIMIT 20;
+SELECT a.customer_id, observations, ROUND(a.mean_value, 2) AS mean_myr,
+       ROUND(max_value, 2) AS max_myr, ROUND(b.mean_value, 2) AS benchmark_myr,
+       ROUND(a.mean_value / NULLIF(b.mean_value, 0), 2) AS ratio_to_mean
+FROM customer_average a CROSS JOIN benchmark b
+WHERE a.mean_value > 2 * b.mean_value
+ORDER BY a.mean_value DESC, a.customer_id;

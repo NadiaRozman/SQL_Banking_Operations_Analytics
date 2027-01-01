@@ -1,206 +1,73 @@
--- =============================================================================
--- QUERY FILE 04 — Cohort Analysis & Customer Retention
--- =============================================================================
--- Business Question:
---   Are newer customers behaving differently from older ones? Which acquisition
---   cohorts retain the best? How does product cross-sell evolve over tenure?
---
--- Analytical Techniques Used:
---   CTEs, window functions (SUM OVER PARTITION, FIRST_VALUE),
---   date arithmetic, CASE WHEN bucketing, multi-level GROUP BY
--- =============================================================================
-
-
--- -----------------------------------------------------------------------------
--- Q4.1  Cohort definition — customers grouped by year of account opening
--- -----------------------------------------------------------------------------
--- Business use: Track how each "class" of customers (e.g. those who joined
--- in 2020) evolves over time in terms of product holding and activity.
--- -----------------------------------------------------------------------------
-WITH cohort_base AS (
-    SELECT
-        customer_id,
-        customer_segment,
-        is_active,
-        num_products,
-        account_tenure_days,
-        CASE
-            WHEN account_tenure_days > 365 * 7  THEN '2017 and before'
-            WHEN account_tenure_days > 365 * 6  THEN '2018'
-            WHEN account_tenure_days > 365 * 5  THEN '2019'
-            WHEN account_tenure_days > 365 * 4  THEN '2020'
-            WHEN account_tenure_days > 365 * 3  THEN '2021'
-            WHEN account_tenure_days > 365 * 2  THEN '2022'
-            WHEN account_tenure_days > 365 * 1  THEN '2023'
-            ELSE                                     '2024'
-        END AS cohort_year
-    FROM customers
+-- Observed transaction engagement, not contractual retention or churn.
+-- @query opening_cohorts
+WITH activity AS (
+    SELECT customer_id, COUNT(*) AS successful_transactions
+    FROM eligible_transactions WHERE status = 'Successful' GROUP BY customer_id
 )
-SELECT
-    cohort_year,
-    COUNT(*)                                                      AS customers_in_cohort,
-    ROUND(
-        SUM(CASE WHEN is_active = 1 THEN 1.0 ELSE 0 END)
-        / COUNT(*) * 100, 1
-    )                                                             AS retention_rate_pct,
-    ROUND(AVG(num_products), 2)                                   AS avg_products_held,
-    SUM(CASE WHEN num_products >= 3 THEN 1 ELSE 0 END)           AS multi_product_customers,
-    ROUND(
-        SUM(CASE WHEN num_products >= 3 THEN 1.0 ELSE 0 END)
-        / COUNT(*) * 100, 1
-    )                                                             AS multi_product_pct
-FROM cohort_base
-GROUP BY cohort_year
-ORDER BY cohort_year;
+SELECT substr(c.account_open_date, 1, 4) AS opening_year, COUNT(*) AS customers_at_cutoff,
+       SUM(COALESCE(a.successful_transactions, 0) > 0) AS transacting_customers,
+       ROUND(100.0 * AVG(COALESCE(a.successful_transactions, 0) > 0), 2) AS observed_engagement_pct
+FROM eligible_customers c LEFT JOIN activity a USING (customer_id)
+GROUP BY opening_year ORDER BY opening_year;
 
-
--- -----------------------------------------------------------------------------
--- Q4.2  Transaction engagement by customer cohort
--- -----------------------------------------------------------------------------
--- Business use: Assess whether older cohorts are still transactionally active
--- (engaged) versus dormant despite still holding an account.
--- -----------------------------------------------------------------------------
-WITH cohort_base AS (
-    SELECT
-        customer_id,
-        CASE
-            WHEN account_tenure_days > 365 * 5 THEN '5+ Years'
-            WHEN account_tenure_days > 365 * 3 THEN '3–5 Years'
-            WHEN account_tenure_days > 365 * 1 THEN '1–3 Years'
-            ELSE '< 1 Year'
-        END AS tenure_cohort
-    FROM customers
-),
-txn_summary AS (
-    SELECT
-        t.customer_id,
-        COUNT(t.transaction_id)         AS txn_count,
-        ROUND(SUM(t.amount_myr), 2)     AS total_spend
-    FROM transactions t
-    GROUP BY t.customer_id
+-- @query early_engagement
+-- Fixed eligible denominator: accounts opened in the observation window
+-- and observed for at least 90 days (days 0–89). Quarterly acquisition cohorts.
+WITH cohort AS (
+    SELECT c.customer_id, c.account_open_date,
+           substr(c.account_open_date, 1, 4) || '-Q' ||
+           ((CAST(substr(c.account_open_date, 6, 2) AS INTEGER) - 1) / 3 + 1) AS opening_quarter
+    FROM eligible_customers c CROSS JOIN analysis_period p
+    WHERE c.account_open_date >= p.start_date AND c.tenure_days_at_cutoff >= 89
+), flags AS (
+    SELECT c.customer_id, c.opening_quarter,
+           MAX(CASE WHEN julianday(t.transaction_date)-julianday(c.account_open_date) BETWEEN 0 AND 29 THEN 1 ELSE 0 END) AS days_0_29,
+           MAX(CASE WHEN julianday(t.transaction_date)-julianday(c.account_open_date) BETWEEN 30 AND 59 THEN 1 ELSE 0 END) AS days_30_59,
+           MAX(CASE WHEN julianday(t.transaction_date)-julianday(c.account_open_date) BETWEEN 60 AND 89 THEN 1 ELSE 0 END) AS days_60_89
+    FROM cohort c LEFT JOIN eligible_transactions t ON c.customer_id=t.customer_id AND t.status='Successful'
+    GROUP BY c.customer_id, c.opening_quarter
 )
-SELECT
-    cb.tenure_cohort,
-    COUNT(DISTINCT cb.customer_id)                                AS total_customers,
-    COUNT(DISTINCT ts.customer_id)                                AS transacting_customers,
-    ROUND(
-        COUNT(DISTINCT ts.customer_id) * 100.0
-        / COUNT(DISTINCT cb.customer_id), 1
-    )                                                             AS engagement_rate_pct,
-    ROUND(AVG(COALESCE(ts.txn_count, 0)), 1)                      AS avg_txns_per_customer,
-    ROUND(AVG(COALESCE(ts.total_spend, 0)), 2)                    AS avg_spend_per_customer
-FROM cohort_base cb
-LEFT JOIN txn_summary ts ON cb.customer_id = ts.customer_id
-GROUP BY cb.tenure_cohort
-ORDER BY
-    CASE cb.tenure_cohort
-        WHEN '< 1 Year'   THEN 1
-        WHEN '1–3 Years'  THEN 2
-        WHEN '3–5 Years'  THEN 3
-        ELSE 4
-    END;
+SELECT opening_quarter, COUNT(*) AS customers,
+       ROUND(100.0*AVG(days_0_29),2) AS days_0_29_pct,
+       ROUND(100.0*AVG(days_30_59),2) AS days_30_59_pct,
+       ROUND(100.0*AVG(days_60_89),2) AS days_60_89_pct
+FROM flags GROUP BY opening_quarter ORDER BY opening_quarter;
 
-
--- -----------------------------------------------------------------------------
--- Q4.3  Dormant customer identification
--- -----------------------------------------------------------------------------
--- Business use: Find customers with no transactions in the most recent
--- 6 months of the dataset. These are candidates for reactivation campaigns.
--- -----------------------------------------------------------------------------
-WITH latest_txn AS (
-    SELECT
-        customer_id,
-        MAX(transaction_date) AS last_txn_date
-    FROM transactions
-    GROUP BY customer_id
-),
-dataset_max_date AS (
-    SELECT MAX(transaction_date) AS max_date FROM transactions
+-- @query dormancy
+-- Minimum 180-day exposure. Never observed is separate from lapsed activity.
+WITH latest AS (
+    SELECT customer_id, MAX(transaction_date) AS last_success_date
+    FROM eligible_transactions WHERE status = 'Successful' GROUP BY customer_id
+), labelled AS (
+    SELECT c.customer_id, c.customer_segment, l.last_success_date,
+           CASE WHEN c.tenure_days_at_cutoff < 179 THEN 'Insufficient 180-day exposure'
+                WHEN l.last_success_date IS NULL THEN 'No observed success'
+                WHEN julianday(p.end_date)-julianday(l.last_success_date) >= 180 THEN 'No success in last 180 days'
+                ELSE 'Success in last 180 days' END AS activity_status
+    FROM eligible_customers c LEFT JOIN latest l USING (customer_id) CROSS JOIN analysis_period p
 )
-SELECT
-    c.customer_id,
-    c.customer_segment,
-    c.state,
-    c.num_products,
-    c.is_active,
-    lt.last_txn_date,
-    dm.max_date                                                   AS dataset_end_date,
-    CAST(
-        (julianday(dm.max_date) - julianday(lt.last_txn_date))
-        AS INTEGER
-    )                                                             AS days_since_last_txn,
-    CASE
-        WHEN lt.last_txn_date IS NULL THEN 'Never Transacted'
-        WHEN julianday(dm.max_date) - julianday(lt.last_txn_date) > 180
-             THEN 'Dormant (>6 months)'
-        WHEN julianday(dm.max_date) - julianday(lt.last_txn_date) > 90
-             THEN 'At Risk (3–6 months)'
-        ELSE 'Active'
-    END                                                           AS activity_status
-FROM customers c
-CROSS JOIN dataset_max_date dm
-LEFT JOIN latest_txn lt ON c.customer_id = lt.customer_id
-ORDER BY days_since_last_txn DESC NULLS FIRST
-LIMIT 30;
+SELECT activity_status, COUNT(*) AS customers,
+       ROUND(100.0*COUNT(*)/SUM(COUNT(*)) OVER (),2) AS share_pct
+FROM labelled GROUP BY activity_status ORDER BY customers DESC;
 
+-- @query multi_product_snapshot
+SELECT customer_segment, COUNT(*) AS customers,
+       SUM(num_products=1) AS single_product,
+       SUM(num_products>=2) AS multi_product,
+       ROUND(100.0*AVG(num_products>=2),2) AS multi_product_pct
+FROM customers GROUP BY customer_segment ORDER BY multi_product_pct DESC;
 
--- -----------------------------------------------------------------------------
--- Q4.4  Cross-sell effectiveness — which segments converted to multi-product?
--- -----------------------------------------------------------------------------
--- Business use: Measure how effectively the bank has cross-sold products
--- across segments. Low multi-product rate in Affluent = missed revenue.
--- -----------------------------------------------------------------------------
-SELECT
-    customer_segment,
-    COUNT(*)                                                      AS total_customers,
-    SUM(CASE WHEN num_products = 1 THEN 1 ELSE 0 END)            AS single_product,
-    SUM(CASE WHEN num_products = 2 THEN 1 ELSE 0 END)            AS two_products,
-    SUM(CASE WHEN num_products = 3 THEN 1 ELSE 0 END)            AS three_products,
-    SUM(CASE WHEN num_products >= 4 THEN 1 ELSE 0 END)           AS four_plus_products,
-    ROUND(
-        SUM(CASE WHEN num_products >= 2 THEN 1.0 ELSE 0 END)
-        / COUNT(*) * 100, 1
-    )                                                             AS cross_sell_rate_pct
-FROM customers
-GROUP BY customer_segment
-ORDER BY cross_sell_rate_pct DESC;
-
-
--- -----------------------------------------------------------------------------
--- Q4.5  Revenue concentration — top 20% of customers by spend
--- -----------------------------------------------------------------------------
--- Business use: Pareto analysis to confirm whether the top 20% of customers
--- drive ~80% of transaction value (classic 80/20 rule validation).
--- -----------------------------------------------------------------------------
-WITH customer_spend AS (
-    SELECT
-        customer_id,
-        ROUND(SUM(amount_myr), 2) AS total_spend_myr
-    FROM transactions
-    GROUP BY customer_id
-),
-ranked AS (
-    SELECT
-        customer_id,
-        total_spend_myr,
-        NTILE(5) OVER (ORDER BY total_spend_myr DESC) AS spend_quintile
-    FROM customer_spend
+-- @query value_concentration
+-- Include zero-value eligible customers. NTILE splits ties deterministically.
+WITH value AS (
+    SELECT c.customer_id, COALESCE(SUM(t.amount_myr),0) AS successful_value
+    FROM eligible_customers c LEFT JOIN eligible_transactions t
+        ON c.customer_id=t.customer_id AND t.status='Successful'
+    GROUP BY c.customer_id
+), ranked AS (
+    SELECT *, NTILE(5) OVER (ORDER BY successful_value DESC, customer_id) AS value_quintile
+    FROM value
 )
-SELECT
-    spend_quintile,
-    CASE spend_quintile
-        WHEN 1 THEN 'Top 20%'
-        WHEN 2 THEN 'Next 20%'
-        WHEN 3 THEN 'Middle 20%'
-        WHEN 4 THEN 'Lower 20%'
-        ELSE        'Bottom 20%'
-    END                                                           AS quintile_label,
-    COUNT(*)                                                      AS customer_count,
-    ROUND(SUM(total_spend_myr), 2)                                AS total_spend_myr,
-    ROUND(
-        SUM(total_spend_myr) * 100.0
-        / SUM(SUM(total_spend_myr)) OVER (), 1
-    )                                                             AS pct_of_total_spend
-FROM ranked
-GROUP BY spend_quintile
-ORDER BY spend_quintile;
+SELECT value_quintile, COUNT(*) AS customers, ROUND(SUM(successful_value),2) AS successful_value_myr,
+       ROUND(100.0*SUM(successful_value)/NULLIF(SUM(SUM(successful_value)) OVER (),0),2) AS share_pct
+FROM ranked GROUP BY value_quintile ORDER BY value_quintile;

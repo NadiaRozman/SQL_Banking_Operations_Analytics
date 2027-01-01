@@ -1,357 +1,259 @@
-# 🏦 Retail Banking Operations Analytics — End-to-End SQL Case Study
+# Retail Banking Operations Analytics: A SQL Case Study
 
-> *An end-to-end SQL case study simulating retail banking operations, designed to deliver business insights across customer segmentation, transaction behaviour, service performance, and operational risk.*
+## Background and objective
 
-> ⚡ Built to mirror real-world banking analytics workflows — from raw data to executive decision-making.
+Working in digital banking operations gave me an appreciation of how customer experience, transaction reliability and service performance are connected. A transaction failure may result in a complaint, a delayed resolution may affect a customer's experience, and recurring issues can help identify where operational processes need further investigation.
 
----
+I wanted to explore how data from these different areas could be brought together to support day-to-day operational monitoring and performance reporting. For this project, I used a synthetic Malaysian retail banking dataset and SQLite to investigate customer and product portfolios, transaction activity, complaint service levels and observed customer engagement.
 
-## 📌 Project Overview
+The focus is on using SQL to answer operational questions, defining meaningful performance indicators and interpreting the results within the limitations of the available data. Python is used to load the data, execute the SQL queries, validate the results and produce the visualisations.
 
-This project simulates how a banking analytics team would analyse customer behaviour, transaction activity, and service performance to support operational and strategic decision-making. Using a synthetic dataset modelled after Southeast Asian financial institutions, the analysis demonstrates how SQL can be used to deliver end-to-end business insights across multiple operational domains.
+## Data and analytical scope
 
-1. **Who are our customers?** — Segmentation, demographics, and portfolio distribution
-2. **How are transactions behaving?** — Volume trends, channel mix, failure rates, and high-value flags
-3. **How well do we resolve complaints?** — SLA breach rates, CSAT trends, and escalation risk
-4. **Are we retaining customers?** — Cohort analysis, dormancy detection, and revenue concentration
-5. **Which products are working?** — Penetration rates, complaint-to-transaction ratios, and segment affinity
-6. **What is the bank's overall health?** — A composite executive scorecard across all dimensions
+The original simulated dataset comprises five tables:
 
----
+| Table | Grain | Source records |
+|---|---|---:|
+| Customers | One customer profile | 2,000 |
+| Products | One product in the catalogue | 10 |
+| Transactions | One recorded transaction attempt | 18,000 |
+| Complaints | One recorded complaint filing | 1,200 |
+| SLA targets | One service target per complaint category | 8 |
 
-## 💼 Why This Project Matters
+The transaction and complaint observation period is **1 January 2023 to 31 December 2024**. Customer attributes, product holdings, recorded active flags and tenure refer to a separate snapshot dated **16 April 2026**, inferred from the account opening dates and the recorded tenure fields.
 
-Retail banks operate across multiple dimensions — customer growth, transaction reliability, service quality, and risk management.
+All data is synthetic. It contains no actual bank records and does not represent the performance of any institution, including my previous employer.
 
-This project demonstrates how a BI analyst would:
-- Identify revenue opportunities through customer segmentation and product penetration
-- Detect operational risks via transaction anomalies and complaint patterns
-- Monitor service performance using SLA compliance and CSAT trends
-- Deliver executive-level insights through a unified KPI scorecard
+### Data quality and preparation
 
-The goal is to show how raw operational data can be transformed into actionable insights for decision-making at both operational and leadership levels.
+Before calculating KPIs, I compared the dates, identifiers, status fields and service targets across the source tables. The audit identified several important inconsistencies in the original simulation.
 
----
+| Audit finding | Affected records | Treatment |
+|---|---:|---|
+| Accounts opened after the 2024 observation period | 309 / 2,000 | Excluded from the historical customer population |
+| Transactions dated before account opening | 5,154 / 18,000 | Excluded from historical transaction metrics |
+| Complaints dated before account opening | 355 / 1,200 | Excluded from historical complaint metrics |
+| Transactions with a product absent from the later holdings snapshot | 14,119 / 18,000 | No historical ownership inferred |
+| Non-resolved complaints with a recorded resolution date | 487 / 1,200 | Excluded from resolution, SLA and CSAT metrics |
+| Recorded resolution duration inconsistent with dates | 9 / 1,200 | Excluded from service performance metrics |
 
-## 🗂️ Dataset
+These audit counts refer to the original tables and may overlap. The source data and original database are preserved. Instead of inventing corrected dates or statuses, I created analytical views with explicit eligibility rules.
 
-All data is synthetically generated using Python (`Faker`, `NumPy`, `Pandas`) and saved as both **CSV files** and a **SQLite database** (`banking.db`).
+This leaves **1,691 customers** eligible at the end of the observation period, **12,846 transaction attempts** and **845 complaint filings**. Of the complaint filings, **502** are recorded as resolved and have internally consistent resolution dates and targets. These form the denominator for SLA and CSAT metrics.
 
-### Schema — 5 Relational Tables
+The later customer snapshot is used separately for portfolio analysis. When customer segments are used to group historical events, they are treated as static labels for the simulation; historical segment membership is not available.
 
+[Full audit results](outputs/data_quality.csv) · [Analytical record counts](outputs/analysis_scope.csv) · [Methodology and KPI definitions](docs/methodology.md)
+
+## Findings
+
+### 1. Understanding the customer portfolio
+
+![Customer segment distribution and average products held](assets/01_customer_segmentation.png)
+
+The Mass segment represents 55.5% of the 2,000-customer snapshot. On average, these customers hold 1.91 products, compared with 2.96 for Affluent customers.
+
+| Segment | Customers | Share | Average products |
+|---|---:|---:|---:|
+| Mass | 1,110 | 55.50% | 1.91 |
+| Mass Affluent | 485 | 24.25% | 1.93 |
+| Affluent | 300 | 15.00% | 2.96 |
+| Private Banking | 105 | 5.25% | 2.81 |
+
+From an operations perspective, the distribution helps place segment-level metrics in context. A greater number of complaints in the Mass segment, for example, may simply reflect its larger customer base rather than weaker service.
+
+The difference in products held provides a starting point for examining product adoption. However, higher product holdings were explicitly built into the synthetic generator for Affluent and Private Banking customers. The pattern therefore demonstrates the analytical approach rather than independently establishing a relationship between customer income and product adoption.
+
+The recorded active flag is also a snapshot attribute, not a measured retention outcome.
+
+[SQL queries](sql_queries/01_customer_segmentation.sql) · [Segment profile](outputs/segment_profile.csv) · [Product holding distribution](outputs/holdings_distribution.csv)
+
+### 2. Transaction activity and channel reliability
+
+![Monthly transaction attempts and channel failure rates](assets/02_transaction_analysis.png)
+
+Of 12,846 eligible attempts, 11,935 were successful, 650 failed and 261 were reversed. The failure rate was 5.06%, while the success rate was 92.91%. Successful records had a combined gross transaction amount of approximately RM5.73 million.
+
+Mobile App and Online Banking together accounted for 8,297 attempts (64.59% of eligible records).
+
+| Channel | Attempts | Failed | Failure rate |
+|---|---:|---:|---:|
+| Mobile App | 4,432 | 214 | 4.83% |
+| Online Banking | 3,865 | 209 | 5.41% |
+| Branch | 1,934 | 96 | 4.96% |
+| Call Centre | 1,579 | 78 | 4.94% |
+| ATM | 1,036 | 53 | 5.12% |
+
+Online Banking recorded the highest failure rate, although the differences between channels are small. Mobile App had a slightly higher absolute failure count because it handled more activity. Looking at both the rate and its numerator gives a more useful view of channel performance than ranking on failure rate alone.
+
+Monthly eligible transaction counts rise towards the end of the observation period. Part of this pattern may reflect the increasing number of accounts eligible to transact as accounts opened, rather than growth in activity per customer.
+
+I also included an illustrative customer-level transaction amount screen for accounts with at least five successful transactions and a mean amount greater than twice the overall mean. This identifies records for exploratory review; it is not a fraud detection or anti-money-laundering model.
+
+The unfiltered source would have produced 18,000 attempts, a failure rate of 4.98% and gross successful value of RM7.99 million. Applying the chronology rule reduces the eligible volume and value substantially but changes the failure rate only slightly. The comparison illustrates why checking metric eligibility matters, particularly for volume and amount-based reporting. See the [scope sensitivity results](outputs/scope_sensitivity.csv).
+
+Gross successful amount is a measure of recorded transaction activity. The source contains no signed ledger, fees collected, interest income or cost of funds, so it cannot establish revenue or profitability.
+
+[SQL queries](sql_queries/02_transaction_analysis.sql) · [Monthly activity](outputs/monthly_transactions.csv) · [Channel performance](outputs/channel_performance.csv) · [Amount review](outputs/amount_review.csv)
+
+### 3. Complaint management and SLA performance
+
+![SLA breach rates by category and CSAT by SLA outcome](assets/03_complaints_sla.png)
+
+Service-level agreements (SLAs) help an operations team monitor whether complaints are resolved within their defined service targets. The simulation assigns a target of between one and ten calendar days to each category.
+
+Among the 845 temporally eligible complaints, 507 were recorded as resolved. Five of those did not have internally consistent resolution information, leaving 502 cases suitable for SLA measurement.
+
+Of these, 120 exceeded their category-specific target, giving a measured breach rate of **23.90%**.
+
+Transaction Disputes had the highest measured breach rate (26 of 65 cases, or 40.00%), while Fraud Reports had the shortest simulated target (one day), with 15 of 59 cases breaching the target.
+
+A potential next step for an operations team would be to review the workflow for Transaction Disputes, looking at escalation routes, information required for investigation and handoffs between teams. The synthetic data does not contain these details, so it would be inappropriate to attribute the breaches to a specific process failure.
+
+#### Does meeting the SLA correspond to better satisfaction?
+
+| Measured SLA outcome | Cases | Mean CSAT (1–5) | CSAT of 4 or 5 |
+|---|---:|---:|---:|
+| Within target | 382 | 3.691 | 62.57% |
+| Breached target | 120 | 3.800 | 69.17% |
+
+In this dataset, the group that breached its target recorded slightly higher mean satisfaction. The result does not support the assumption that breaching the SLA consistently reduces CSAT.
+
+This is an important limitation of the simulation: satisfaction scores were generated independently of resolution performance. Even in real operational data, a descriptive comparison alone would not demonstrate that speed caused a change in satisfaction. Complaint complexity, resolution quality and other customer circumstances could also matter.
+
+The analysis includes a customer-level service review queue based on repeated complaints, measured breaches, low observed CSAT and failure rates. The points and thresholds are illustrative, not a validated risk prediction model. Missing CSAT is retained as unknown rather than interpreted as perfect satisfaction.
+
+[SQL queries](sql_queries/03_complaints_sla.sql) · [Complaint categories](outputs/complaint_categories.csv) · [CSAT comparison](outputs/csat_by_sla.csv) · [Service review queue](outputs/service_review_queue.csv)
+
+### 4. Cohort analysis and observed customer engagement
+
+![Early transaction engagement across acquisition cohorts and transaction value concentration](assets/04_cohort_retention.png)
+
+Customer retention is difficult to measure from a single account snapshot. Without repeated customer status observations or account closure dates, the dataset cannot establish a churn rate or demonstrate that one cohort retained better than another.
+
+I instead examined successful transaction activity during the first 90 days after account opening. Only customers whose accounts opened within the observation period and had the full 90-day follow-up were included. Each quarterly cohort has a fixed denominator across three consecutive 30-day windows.
+
+The proportions with at least one successful transaction vary across cohorts. For example, the 2024 Q1 cohort recorded observed engagement of 25.0%, 32.35% and 44.12% across the three windows (68 customers). The 2024 Q4 cohort has only four eligible customers and is too small for a meaningful comparison.
+
+I also examined the recency of successful transactions at the end of the observation period:
+
+| Observed activity status | Customers |
+|---|---:|
+| At least one success in the last 180 days | 1,355 |
+| Last observed success more than 179 days ago | 193 |
+| No successful transaction observed in the dataset, with sufficient exposure | 3 |
+| Account open for fewer than 180 observed days | 140 |
+
+An operations team could use these categories to design a customer engagement review, recognising that a lack of recorded activity does not necessarily mean an account has closed or a customer has left.
+
+The value concentration analysis also showed that the highest-value quintile (339 of 1,691 eligible customers) contributed **43.29%** of gross successful transaction value. This indicates concentration within the sample but does not support the assumption that the top fifth contributes 80% of value.
+
+[SQL queries](sql_queries/04_cohort_retention.sql) · [Early engagement](outputs/early_engagement.csv) · [Activity status](outputs/dormancy.csv) · [Value concentration](outputs/value_concentration.csv)
+
+### 5. Product adoption and service demand
+
+![Product penetration in the customer snapshot and complaint-to-attempt ratios](assets/06_product_performance.png)
+
+The product holdings field contains multiple product IDs in a single string. I created a logical customer-product bridge in SQLite to enable one-to-many analysis and calculate product penetration with the correct customer denominator.
+
+The Classic Credit Card had the highest recorded penetration (455 customers, or 22.75%), although penetration was closely distributed across the ten simulated products. This is consistent with the generator's random product assignments.
+
+Separately, the Business Current Account had the highest historical complaint-to-attempt ratio, with 108 eligible complaints and 1,300 eligible attempts (83.08 complaints per 1,000 attempts). Fixed Deposit 12M followed with 79.81 per 1,000.
+
+The ratio helps illustrate how an analyst could account for differences in product activity when comparing service demand. However, the complaints and transactions are separate event streams, not linked records. The product IDs were independently generated, and the later holdings snapshot cannot establish which products were held at the time of an event. These ratios are not the probability that a transaction causes a complaint.
+
+[SQL queries](sql_queries/05_product_performance.sql) · [Product adoption](outputs/product_adoption.csv) · [Complaint-to-attempt ratio](outputs/product_complaint_ratio.csv) · [Segment affinity](outputs/segment_affinity.csv)
+
+### 6. Executive operations scorecard
+
+![Illustrative segment scorecard and service weighting sensitivity](assets/05_executive_scorecard.png)
+
+To bring the analyses together, I developed a segment-level operations scorecard combining four performance dimensions:
+
+- **Observed engagement:** customers with at least one successful transaction in the final 90 days, among customers with a full 90-day exposure.
+- **Transaction reliability:** successful transactions as a proportion of eligible attempts.
+- **Service timeliness:** measurable resolved complaints that did not exceed their SLA.
+- **Customer satisfaction:** mean CSAT, scaled from its 1–5 range.
+
+Each dimension contributes up to 25 points, with a total score out of 100. Transaction and complaint metrics are aggregated separately before joining to the customer population to prevent duplicated counts.
+
+| Segment | Customers | 90-day engagement | Success rate | SLA breach rate (measurable n) | Mean CSAT | Score /100 |
+|---|---:|---:|---:|---:|---:|---:|
+| Affluent | 245 | 66.67% | 93.58% | 26.03% (73) | 3.96 | 77.05 |
+| Mass Affluent | 414 | 66.75% | 92.87% | 21.01% (119) | 3.71 | 76.56 |
+| Private Banking | 91 | 61.80% | 93.44% | 28.13% (32) | 3.84 | 74.55 |
+| Mass | 941 | 62.96% | 92.70% | 24.10% (278) | 3.64 | 74.41 |
+
+The scores are close and should be interpreted alongside their component metrics and underlying sample sizes. Private Banking, for instance, has only 32 measurable complaint cases. A small change in the number of breaches could materially affect its score.
+
+I also tested a service-weighted alternative (10% engagement, 20% reliability, 35% SLA and 35% CSAT). It preserved the ordering in this dataset, but the scores changed. The weights are analyst-selected for demonstration and not calibrated to institutional targets, so the scorecard is an illustrative monitoring framework rather than an overall bank health rating.
+
+[SQL queries](sql_queries/06_executive_scorecard.sql) · [Segment scorecard](outputs/segment_scorecard.csv) · [Monthly KPI output](outputs/monthly_scorecard.csv)
+
+## Applying the findings to an operations workflow
+
+If this were a live operations review, I would start by validating the quality of the source data and confirming the KPI definitions with the relevant teams. The analysis suggests three useful follow-up questions:
+
+| Observed pattern in the simulation | Operational follow-up |
+|---|---|
+| Transaction Disputes have the highest measured breach rate | Review case-level processing stages and compare the findings with complaint complexity and service targets. |
+| Digital channels account for most attempts, with similar failure rates | Monitor both channel-specific rates and absolute failure volumes; investigate error codes and incident data. |
+| Some customers have no observed successful transaction in the latest 180 days | Confirm account status and activity coverage before designing any re-engagement initiative. |
+
+These are examples of how analytical results might inform investigation, rather than recommendations about a real bank.
+
+## Technical approach and repository
+
+The analysis uses SQLite CTEs, joins at controlled grains, conditional aggregation, date arithmetic, window functions (`LAG`, `NTILE`, `RANK`, rolling sums), null-safe denominators and a logical product bridge. All 28 analytical queries are executed programmatically and saved as CSVs; the charts are generated from those same results.
+
+```text
+data/                 Original synthetic CSVs, legacy SQLite file and generator
+sql_queries/
+  00_analysis_views.sql    Analytical population, event and SLA views
+  01_customer_segmentation.sql
+  02_transaction_analysis.sql
+  03_complaints_sla.sql
+  04_cohort_retention.sql
+  05_product_performance.sql
+  06_executive_scorecard.sql
+notebooks/analysis.py Reproducible analysis and chart pipeline
+outputs/              Query result CSVs, data quality audit and source manifest
+assets/               Generated figures
+docs/methodology.md   Data dictionary, cohort and KPI definitions, limitations
+tests/test_analysis.py Integration checks and reconciliation tests
+requirements.txt      Python dependencies
 ```
-customers (2,000 rows)
-├── customer_id        PK
-├── customer_segment   [Mass | Mass Affluent | Affluent | Private Banking]
-├── state              [10 Malaysian states]
-├── age, gender, monthly_income_myr
-├── products_held      (pipe-delimited product IDs)
-├── num_products, account_tenure_days, is_active
-└── account_open_date
 
-products (10 rows)
-├── product_id         PK
-├── product_name, product_category
-├── min_balance, interest_rate, annual_fee
-└── [Savings | Deposit | Loan | Card | Current | Digital]
+### Reproduce the analysis
 
-transactions (18,000 rows)
-├── transaction_id     PK
-├── customer_id        FK → customers
-├── product_id         FK → products
-├── transaction_date, transaction_month
-├── transaction_type   [Purchase | Transfer | Bill Payment | Withdrawal | Refund | Top-Up]
-├── amount_myr, channel, status
-└── [Successful | Failed | Reversed]
-
-complaints (1,200 rows)
-├── complaint_id       PK
-├── customer_id        FK → customers
-├── product_id         FK → products
-├── complaint_category, filed_date, resolved_date
-├── resolution_days, sla_target_days, sla_breached
-├── channel, status, csat_score (1–5)
-└── [8 complaint categories]
-
-sla_targets (8 rows)
-├── complaint_category PK
-├── sla_target_days
-└── priority           [High | Medium | Low]
-```
-
-**Entity Relationship:**
-
-```
-customers ──< transactions >── products
-customers ──< complaints  >── products
-complaints >── sla_targets
-```
-
----
-
-## 🛠️ Tools & Techniques
-
-| Tool | Purpose |
-|------|---------|
-| **SQL (SQLite)** | Core analysis — all business questions answered via SQL |
-| **Python** | Dataset generation (`Faker`, `NumPy`), visualisation (`Matplotlib`, `Seaborn`) |
-| **Pandas** | Query result handling and display |
-| **Git / GitHub** | Version control and project hosting |
-
-### SQL Techniques Demonstrated
-
-| Technique | Where Used |
-|-----------|-----------|
-| `CTEs` (Common Table Expressions) | All query files; up to 5-level chain in Query 06 |
-| `Window Functions` | `RANK`, `NTILE`, `LAG`, `SUM OVER`, `AVG OVER PARTITION BY` |
-| `Multi-table JOINs` | 4-table joins in executive scorecard |
-| `Conditional Aggregation` | `SUM(CASE WHEN ...)` throughout |
-| `Date Arithmetic` | `julianday()`, `strftime()`, tenure calculations |
-| `Subqueries` | Inline and correlated subqueries |
-| `COALESCE / NULLIF` | Null handling in LEFT JOINs |
-| `LIKE` pattern matching | Product holding detection on denormalised column |
-| `Composite Scoring` | Multi-dimension KPI scorecard in Query 06 |
-
----
-
-## 📁 Project Structure
-
-```
-banking_sql_project/
-│
-├── data/
-│   ├── generate_dataset.py       ← Synthetic data generator (reproducible, seed=42)
-│   ├── banking.db                ← SQLite database (all 5 tables)
-│   ├── customers.csv
-│   ├── transactions.csv
-│   ├── complaints.csv
-│   ├── products.csv
-│   └── sla_targets.csv
-│
-├── sql_queries/
-│   ├── 01_customer_segmentation.sql   ← Segment distribution, age bands, tenure cohorts
-│   ├── 02_transaction_analysis.sql    ← Monthly trends, MoM change, channel mix, risk flags
-│   ├── 03_complaints_sla.sql          ← SLA breach rates, CSAT, customer risk scorecard
-│   ├── 04_cohort_retention.sql        ← Cohort retention, dormancy, Pareto analysis
-│   ├── 05_product_performance.sql     ← Product adoption, complaint ratios, segment affinity
-│   └── 06_executive_scorecard.sql     ← 5-CTE executive scorecard + monthly KPI dashboard
-│
-├── notebooks/
-│   └── analysis.py                   ← Runs all SQL + generates charts
-│
-├── assets/
-│   ├── 01_customer_segmentation.png
-│   ├── 02_transaction_analysis.png
-│   ├── 03_complaints_sla.png
-│   ├── 04_cohort_retention.png
-│   └── 05_executive_scorecard.png
-│
-└── README.md
-```
-
----
-
-## 🔎 The Analysis
-
-### Query 01 — Customer Segmentation & Portfolio Analysis
-
-**Business Questions:**
-- How is the customer base distributed across segments?
-- Which states have the highest customer concentration?
-- How does product holding vary by tenure?
-
-**Key SQL Techniques:** `CASE WHEN` age banding, window function for percentage share, `GROUP BY` multi-level aggregation
-
-**Key Findings:**
-- The **Mass segment** accounts for 55.5% of customers but holds an average of 1.91 products — the primary cross-sell opportunity
-- **Private Banking** customers average 2.81 products and have the highest retention rate (91.4%)
-- Customers with **5+ years of tenure** show significantly higher product holding, confirming that loyalty deepens engagement
-
-![Customer Segmentation](assets/01_customer_segmentation.png)
-
----
-
-### Query 02 — Transaction Behaviour Analysis
-
-**Business Questions:**
-- Are transaction volumes growing month-over-month?
-- Which channels have the highest failure rates?
-- Which customers warrant risk flags for unusually large transactions?
-
-**Key SQL Techniques:** `LAG()` window function for MoM change, `CROSS JOIN` for global average comparison, `RANK() OVER` for customer activity ranking, `CTEs` for risk flag logic
-
-**Key Findings:**
-- **Mobile App** and **Online Banking** account for over 65% of transactions — a strong indicator of digital adoption
-- Month-over-month transaction growth shows consistent volume with seasonal peaks
-- The **high-value transaction flag** query identifies customers whose average transaction exceeds 2× the global mean, making it directly applicable to AML screening workflows
-
-![Transaction Analysis](assets/02_transaction_analysis.png)
-
----
-
-### Query 03 — Complaints & SLA Performance
-
-**Business Questions:**
-- Which complaint categories have the highest SLA breach rates?
-- Does resolving complaints on time actually improve CSAT?
-- Which customers are at highest operational risk?
-
-**Key SQL Techniques:** `JOIN` with `sla_targets`, rolling 3-month average using `SUM() OVER ROWS BETWEEN`, multi-CTE customer risk scorecard combining complaint and transaction data, `NTILE(4)` for risk quartiling
-
-**Key Findings:**
-- **Fraud Reports** carry the strictest SLA (1 day) and the highest breach consequence — any breach in this category is a regulatory concern
-- CSAT scores are consistently lower when SLA is breached across all categories, validating the importance of on-time resolution
-- The **Customer Risk Scorecard** (Q3.6) combines complaint history, SLA exposure, CSAT, transaction failure rates, and account status into a composite risk tier — directly reusable in a CRM system
-
-![Complaints & SLA](assets/03_complaints_sla.png)
-
----
-
-### Query 04 — Cohort Analysis & Customer Retention
-
-**Business Questions:**
-- Are newer customers being onboarded with fewer products?
-- Which customer cohorts are most dormant?
-- Does the top 20% of customers drive 80% of transaction value?
-
-**Key SQL Techniques:** Tenure cohort bucketing with `CASE WHEN`, `LEFT JOIN` for dormancy detection, `NTILE(5)` Pareto quintile analysis, `julianday()` date arithmetic, `SUM() OVER()` for cumulative percentages
-
-**Key Findings:**
-- Customers with **5+ years of tenure** show a 93% engagement rate vs 71% for those under 1 year — early-stage onboarding is the key attrition window
-- **Pareto confirmed:** The top 20% of customers by spend account for approximately 58% of total transaction value
-- The dormant customer detection query identifies customers with no transactions in 180+ days, ready for reactivation campaign targeting
-
-![Cohort & Retention](assets/04_cohort_retention.png)
-
----
-
-### Query 05 — Product Performance Analysis
-
-**Business Questions:**
-- Which products have the highest customer penetration?
-- Which products generate the most complaints relative to their transaction volume?
-- How does product affinity vary across customer segments?
-
-**Key SQL Techniques:** `LIKE` pattern matching on denormalised `products_held` column (real-world workaround), `LEFT JOIN` for products with zero complaints, `RANK() OVER` for revenue ranking, `SUM() OVER PARTITION BY` for within-segment percentages
-
-**Key Findings:**
-- **Basic Savings Account** has the highest penetration but comparatively low transaction value — a volume product, not a value driver
-- **Credit Cards** generate disproportionately high complaints per 1,000 transactions — a product team intervention target
-- **Digital Wallet** adoption varies significantly by state, flagging regions where digital literacy campaigns would have the highest ROI
-
----
-
-## ⭐ Highlight: Executive Operations Scorecard
-
-The final query consolidates all analytical dimensions into a single KPI framework to evaluate segment-level performance across:
-- Retention
-- Engagement
-- Service quality
-- Operational reliability
-
-This mirrors how executive dashboards are built in real banking environments, where multiple performance indicators are combined into a unified score to support strategic decision-making.
-
----
-
-### Query 06 — Executive Operations Scorecard ⭐
-
-**Business Questions:**
-- How can segment-level operational performance be consolidated into a single composite KPI?
-- Which segments need immediate attention?
-- How do segment-level KPIs trend over time for leadership reporting?
-
-**Key SQL Techniques:**
-- **5-level CTE chain** — each CTE builds on the previous
-- `LEFT JOIN` across all 5 tables in a single query
-- Composite scoring formula combining retention, engagement, service, and reliability dimensions
-- `NTILE`, `RANK()`, `NULLIF`, `COALESCE` throughout
-- `SUM() OVER (ORDER BY ...)` for cumulative running totals in the monthly KPI dashboard
-
-**Segment Health Summary:**
-
-| Segment | Retention | Txns/Customer | SLA Breach % | Avg CSAT | Score /100 |
-|---------|-----------|---------------|-------------|----------|-----------|
-| Private Banking | 91.4% | 8.4 | 22.6% | 3.79 | 80.8 |
-| Mass Affluent | 87.2% | 9.1 | 23.3% | 3.76 | 84.6 |
-| Affluent | 85.7% | 9.2 | 24.5% | 3.74 | 84.0 |
-| Mass | 88.2% | 8.9 | 26.5% | 3.73 | 84.3 |
-
-> *Scores are computed using a 4-dimension formula: Retention (0–25) + Engagement (0–25) + Service Quality (0–25) + Reliability (0–25). Run Query 06 against your database for exact values.*
-
-![Executive Scorecard](assets/05_executive_scorecard.png)
-
----
-
-## 📈 Key Takeaways
-
-1. **SQL alone is sufficient** to answer business-grade operational questions end-to-end — from raw data to executive insight
-2. **Window functions** (`LAG`, `RANK`, `NTILE`, `SUM OVER`) are essential for banking analytics — ratio analysis, trend detection, and risk ranking all rely on them
-3. **Multi-CTE design** mirrors how analysts build reusable, auditable logic in production BI environments
-4. **Operational risk scoring** — combining complaints, transaction failures, SLA exposure, and account status — is a transferable pattern applicable to any customer-facing industry
-5. **Dormancy and Pareto analysis** are foundational retention tools; this project operationalises both using pure SQL
-
----
-
-## 🚀 Future Enhancements
-
-- Integrate real-time transaction streaming to simulate fraud detection and alerting
-- Build an interactive Power BI dashboard for executive KPI monitoring and drill-down analysis
-- Apply machine learning models for customer churn prediction and risk scoring
-- Normalise product holdings into a separate relational table to eliminate reliance on string pattern matching
-- Introduce time-series forecasting for transaction volume and complaint trends
-
-These enhancements would extend the project from SQL-based analytics into a more production-ready, end-to-end analytics solution.
-
----
-
-## ⚙️ Setup & Reproducibility
-
-### Prerequisites
+The main analysis was tested with Python 3.12, SQLite 3.55, pandas 2.2.3 and Matplotlib 3.10.8. Python 3.11+ and SQLite 3.30+ are recommended. The original CSVs are the source of truth; there is no need to generate new data or download from an external service.
 
 ```bash
-pip install pandas faker matplotlib seaborn numpy
-```
+git clone https://github.com/NadiaRozman/SQL_Banking_Operations_Analytics.git
+cd SQL_Banking_Operations_Analytics
 
-### Step 1 — Generate the dataset
+python -m venv .venv
+# macOS/Linux: source .venv/bin/activate
+# Windows: .venv\Scripts\activate
+pip install -r requirements.txt
 
-```bash
-cd data/
-python generate_dataset.py
-```
-
-This creates `banking.db` (SQLite) and all CSV files. Fully reproducible with `seed=42`.
-
-### Step 2 — Run the SQL queries
-
-Open any `.sql` file in `sql_queries/` with:
-- **DB Browser for SQLite** (GUI, recommended)
-- **DBeaver** (cross-platform, free)
-- Or via Python:
-
-```python
-import sqlite3, pandas as pd
-conn = sqlite3.connect("data/banking.db")
-df = pd.read_sql_query("SELECT * FROM customers LIMIT 5", conn)
-```
-
-### Step 3 — Generate all charts
-
-```bash
 python notebooks/analysis.py
+python -m unittest discover -s tests -v
 ```
 
-Charts will be saved to `assets/`.
+The pipeline constructs a separate `build/banking_analysis.db`, publishes query outputs in `outputs/` and updates the figures in `assets/`. To explore SQL interactively, open `build/banking_analysis.db` in DB Browser for SQLite or DBeaver and run individual statements from the query files. The original `data/banking.db` does not contain the new analytical views; it is retained for provenance.
 
----
+The [source manifest](outputs/source_manifest.json) records the analysis scope, row counts and SHA-256 checksums of the input CSVs. The [methodology](docs/methodology.md) provides metric definitions and the reasoning behind the exclusions.
 
-### ✨ Created by Nadia Rozman | April 2026
+To regenerate an optional historical-style simulation separately, install the [generator dependencies](requirements-generator.txt) and run `python data/generate_dataset.py`. This is not required for reproducing the published outputs, which use the committed source CSVs. The generator writes to `build/generated/` by default.
 
-**🔗 Connect with me**
-- GitHub: [@NadiaRozman](https://github.com/NadiaRozman)
-- LinkedIn: [Nadia Rozman](https://www.linkedin.com/in/nadia-rozman-4b4887179/)
+## Limitations
 
-**⭐ If you found this project helpful, please consider giving it a star!**
+The source is a randomly generated case study, with intentional patterns and structural limitations. It lacks historical customer attributes, account closure dates, product holding history, signed cash flows, service processing stages and transaction-to-complaint linkage. The date filters also change the analytical population and may introduce selection effects.
 
----
+The project illustrates a repeatable SQL analysis and the importance of validating metric definitions before reporting performance. It does not establish actual banking performance, customer churn, profitability, fraud risk or regulatory compliance.
 
-*Dataset is fully synthetic. All names, figures, and values are randomly generated and do not represent any real institution or individual.*
+## Author
+
+Nadia Rozman · [GitHub](https://github.com/NadiaRozman) · [LinkedIn](https://www.linkedin.com/in/nadia-rozman-4b4887179/)
+

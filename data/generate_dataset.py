@@ -10,10 +10,14 @@ Generates 5 relational tables saved as CSVs and loaded into SQLite:
     5. sla_targets        — SLA resolution targets per complaint category
 
 All data is synthetic and randomly generated using Faker + NumPy.
-Designed to mirror realistic retail banking operations in Southeast Asia.
+Historical simulation used to produce the committed source snapshot.
+The generator deliberately retains the original independent random assignments,
+including chronology and status inconsistencies documented in docs/methodology.md.
+Use notebooks/analysis.py to analyse the original CSVs; regenerating is optional.
 =============================================================================
 """
 
+import argparse
 import sqlite3
 import pandas as pd
 import numpy as np
@@ -30,8 +34,8 @@ fake = Faker("en_US")          # en_US locale (Malaysian names added via STATES/
 Faker.seed(SEED)
 
 # ── Paths ───────────────────────────────────────────────────────────────────
-DATA_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH  = os.path.join(DATA_DIR, "banking.db")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SNAPSHOT_DATE = datetime(2026, 4, 16)
 
 # ── Constants ────────────────────────────────────────────────────────────────
 N_CUSTOMERS    = 2_000
@@ -103,7 +107,7 @@ def make_customers(products_df):
 
     for i in range(1, N_CUSTOMERS + 1):
         joined_days_ago = random.randint(30, 365 * 8)
-        joined_date = (datetime.today() - timedelta(days=joined_days_ago)).date()
+        joined_date = (SNAPSHOT_DATE - timedelta(days=joined_days_ago)).date()
         age = random.randint(21, 72)
         segment = random.choices(SEGMENTS, weights=SEG_WEIGHTS)[0]
 
@@ -254,8 +258,13 @@ def make_complaints(customers_df, products_df, sla_df):
 # ─────────────────────────────────────────────────────────────────────────────
 # BUILD DATABASE
 # ─────────────────────────────────────────────────────────────────────────────
-def build_database():
-    print("Generating tables...")
+def build_database(output_dir):
+    random.seed(SEED)
+    np.random.seed(SEED)
+    Faker.seed(SEED)
+    os.makedirs(output_dir, exist_ok=True)
+    db_path = os.path.join(output_dir, "banking.db")
+    print("Generating historical-style synthetic tables...")
     products_df     = make_products()
     customers_df    = make_customers(products_df)
     transactions_df = make_transactions(customers_df, products_df)
@@ -270,12 +279,12 @@ def build_database():
         ("sla_targets",  sla_df),
         ("complaints",   complaints_df),
     ]:
-        path = os.path.join(DATA_DIR, f"{name}.csv")
+        path = os.path.join(output_dir, f"{name}.csv")
         df.to_csv(path, index=False)
         print(f"  ✓ {name}.csv — {len(df):,} rows")
 
     # Load into SQLite
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(db_path)
     for name, df in [
         ("products",     products_df),
         ("customers",    customers_df),
@@ -294,9 +303,15 @@ def build_database():
     conn.commit()
     conn.close()
 
-    print(f"\n✓ SQLite database created: {DB_PATH}")
+    print(f"\n✓ SQLite database created: {db_path}")
     print(f"  Tables: products, customers, transactions, sla_targets, complaints")
 
 
 if __name__ == "__main__":
-    build_database()
+    parser = argparse.ArgumentParser(description="Regenerate a historical-style synthetic dataset.")
+    parser.add_argument("--output-dir", default=os.path.join(ROOT, "build", "generated"))
+    args = parser.parse_args()
+    source_dir = os.path.join(ROOT, "data")
+    if os.path.realpath(args.output_dir) == os.path.realpath(source_dir):
+        parser.error("Refusing to overwrite the committed source data. Use a separate output directory.")
+    build_database(args.output_dir)
