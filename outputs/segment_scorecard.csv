@@ -1,0 +1,5 @@
+customer_segment,customers,exposed_90d,engaged_90d,attempts,failures,reversals,successes,successful_value_myr,complaints,measurable_cases,breaches,engagement_90d_pct,success_pct,failure_pct,breach_pct,mean_csat,score_engagement,score_reliability,score_sla,score_csat,composite_score,segment_rank,service_weighted_score
+Affluent,245,231,154,1854,84,35,1735,840796.2,119,73,19,66.67,93.58,4.0,26.03,3.959,16.67,23.4,18.49,18.49,77.05,1,77.16
+Mass Affluent,414,403,269,3170,161,65,2944,1388859.36,201,119,25,66.75,92.87,5.0,21.01,3.706,16.69,23.22,19.75,16.91,76.56,2,76.57
+Private Banking,91,89,55,686,35,10,641,302316.16,45,32,9,61.8,93.44,5.0,28.13,3.844,15.45,23.36,17.97,17.77,74.55,3,74.91
+Mass,941,899,566,7136,370,151,6615,3201022.79,480,278,67,62.96,92.7,5.0,24.1,3.644,15.74,23.17,18.97,16.52,74.41,4,74.53

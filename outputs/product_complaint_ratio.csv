@@ -1,0 +1,11 @@
+product_id,product_name,complaints,attempts,complaints_per_1000_attempts,measurable_cases,breach_pct
+P009,Business Current Account,108,1300,83.08,56,28.57
+P004,Fixed Deposit 12M,102,1278,79.81,63,20.63
+P006,Home Financing,84,1240,67.74,48,20.83
+P008,Platinum Credit Card,84,1267,66.3,55,27.27
+P003,Fixed Deposit 3M,80,1220,65.57,47,34.04
+P002,Premier Savings Account,83,1292,64.24,43,25.58
+P005,Personal Loan,82,1345,60.97,50,34.0
+P010,Digital Wallet,79,1304,60.58,50,12.0
+P007,Classic Credit Card,78,1309,59.59,45,24.44
+P001,Basic Savings Account,65,1291,50.35,45,11.11

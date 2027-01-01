@@ -1,0 +1,5 @@
+
+# Include generated analytical outputs
+!/outputs/
+!/outputs/*.csv
+!/outputs/source_manifest.json
